@@ -21,6 +21,7 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "bench": "npm run build && node bench/throughput.mjs",
     "db:start": "podman compose up -d || docker compose up -d"
   },
   "keywords": [
