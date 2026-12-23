@@ -300,4 +300,18 @@ describe('dead jobs', () => {
     expect(await turnero.retry(id)).toBe(false);
     expect((await turnero.listDead()).map((j) => j.id)).toEqual([id]);
   });
+
+  it('can be removed one by one or purged', async () => {
+    const a = await kill('a');
+    await kill('b');
+    await kill('c');
+    const waiting = await turnero.add('a', {});
+    expect(await turnero.remove(a)).toBe(true);
+    expect(await turnero.remove(a)).toBe(false);
+    expect(await turnero.purgeDead({ olderThan: new Date(Date.now() - 60_000) })).toBe(0);
+    expect(await turnero.purgeDead({ queue: 'b' })).toBe(1);
+    expect(await turnero.purgeDead()).toBe(1);
+    expect(await turnero.counts()).toEqual({ pending: 1, running: 0, dead: 0 });
+    expect(await turnero.remove(waiting)).toBe(true); // a pending job can be cancelled
+  });
 });
