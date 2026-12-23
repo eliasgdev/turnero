@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { migrate } from './migrations.js';
+import { Listener } from './listener.js';
 import { Worker } from './worker.js';
 import type { AddOptions, DeadJob, Handler, JobState, Queryable, WorkOptions } from './types.js';
 
@@ -10,9 +11,18 @@ export interface TurneroOptions {
   connectionString?: string;
   /** Postgres schema for Turnero's tables. Default "turnero". */
   schema?: string;
+  /**
+   * Wake idle workers with LISTEN/NOTIFY as soon as a job is added. Uses one extra connection
+   * per process with workers. Turn it off behind a transaction pooler such as PgBouncer, where
+   * LISTEN does not work. Default true.
+   */
+  notify?: boolean;
 }
 
 const IDENTIFIER = /^[a-z_][a-z0-9_]{0,62}$/;
+
+/** NOTIFY payloads are limited to 8000 bytes. Longer names just wait for the poll. */
+const MAX_NOTIFIED_QUEUE = 1_000;
 
 const UNIQUE_VIOLATION = '23505';
 
@@ -21,6 +31,7 @@ export class Turnero {
   /** Quoted schema name, safe to interpolate in SQL. */
   readonly schema: string;
   private readonly ownsPool: boolean;
+  private readonly listener?: Listener;
   private readonly workers = new Set<Worker>();
 
   constructor(options: TurneroOptions = {}) {
@@ -31,6 +42,11 @@ export class Turnero {
     this.schema = `"${schema}"`;
     this.ownsPool = !options.pool;
     this.pool = options.pool ?? new pg.Pool({ connectionString: options.connectionString });
+    if (options.notify ?? true) {
+      this.listener = new Listener(this.pool.options, this.schema, (queue) => {
+        for (const worker of this.workers) if (!queue || worker.queue === queue) worker.wakeUp();
+      });
+    }
   }
 
   /** Creates or updates Turnero's tables. Safe to call on every boot. */
@@ -55,13 +71,17 @@ export class Turnero {
     const db: Queryable = options.db ?? this.pool;
     const runAt = options.runAt ?? (options.delayMs ? new Date(Date.now() + options.delayMs) : null);
     const { rows } = await db.query<{ id: string }>(
-      `INSERT INTO ${this.schema}.jobs (queue, data, priority, run_at, max_attempts, key)
+      `WITH job AS (
+       INSERT INTO ${this.schema}.jobs (queue, data, priority, run_at, max_attempts, key)
        VALUES ($1, $2, $3, coalesce($4, now()), $5, $6)
        -- A no-op update instead of DO NOTHING, which would not return the existing row.
        ON CONFLICT (queue, key) WHERE key IS NOT NULL AND state IN ('pending', 'running')
        DO UPDATE SET key = excluded.key
-       RETURNING id`,
-      [queue, JSON.stringify(data ?? null), options.priority ?? 0, runAt, options.maxAttempts ?? 5, options.key ?? null],
+       RETURNING id, run_at)
+       -- Postgres delivers the notice on commit, so workers never look too early.
+       SELECT id, CASE WHEN $7 AND run_at <= now() THEN pg_notify($8, $1) END FROM job`,
+      [queue, JSON.stringify(data ?? null), options.priority ?? 0, runAt, options.maxAttempts ?? 5, options.key ?? null,
+        this.listener !== undefined && queue.length <= MAX_NOTIFIED_QUEUE, this.schema.slice(1, -1)],
     );
     return rows[0]!.id;
   }
@@ -70,7 +90,12 @@ export class Turnero {
   work<T>(queue: string, handler: Handler<T>, options: WorkOptions = {}): Worker {
     const worker = new Worker(this, queue, handler as Handler, options);
     this.workers.add(worker);
-    worker.once('stopped', () => this.workers.delete(worker));
+    worker.once('stopped', () => {
+      this.workers.delete(worker);
+      // Without workers the connection is useless and would keep the process alive.
+      if (this.workers.size === 0) void this.listener?.stop();
+    });
+    this.listener?.start();
     worker.start();
     return worker;
   }
@@ -145,6 +170,7 @@ export class Turnero {
   /** Stops every worker, waiting for running jobs, and closes the pool if Turnero created it. */
   async close(): Promise<void> {
     await Promise.all([...this.workers].map((w) => w.stop()));
+    await this.listener?.stop();
     if (this.ownsPool) await this.pool.end();
   }
 }
