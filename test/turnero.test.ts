@@ -283,4 +283,21 @@ describe('dead jobs', () => {
     expect(job!.lastError).toContain('boom');
     expect(await turnero.listDead(undefined, 1)).toHaveLength(1);
   });
+
+  it('run again after retry', async () => {
+    const id = await kill('a');
+    expect(await turnero.retry(id)).toBe(true);
+    expect(await turnero.retry(id)).toBe(false); // no longer dead
+    const attempts: number[] = [];
+    const worker = turnero.work('a', (job) => { attempts.push(job.attempt); }, fast);
+    await new Promise((resolve) => worker.once('completed', resolve));
+    expect(attempts).toEqual([1]);
+  });
+
+  it('are not retried when a newer job took their key', async () => {
+    const id = await kill('a', { key: 'k' });
+    await turnero.add('a', {}, { key: 'k' });
+    expect(await turnero.retry(id)).toBe(false);
+    expect((await turnero.listDead()).map((j) => j.id)).toEqual([id]);
+  });
 });

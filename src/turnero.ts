@@ -14,6 +14,8 @@ export interface TurneroOptions {
 
 const IDENTIFIER = /^[a-z_][a-z0-9_]{0,62}$/;
 
+const UNIQUE_VIOLATION = '23505';
+
 export class Turnero {
   readonly pool: pg.Pool;
   /** Quoted schema name, safe to interpolate in SQL. */
@@ -98,6 +100,25 @@ export class Turnero {
       [queue ?? null, limit],
     );
     return rows;
+  }
+
+  /**
+   * Puts a dead job back in its queue with its attempts reset. Resolves to false if there is
+   * no such dead job, or if its `key` is already taken by a newer job.
+   */
+  async retry(id: string): Promise<boolean> {
+    try {
+      const { rowCount } = await this.pool.query(
+        `UPDATE ${this.schema}.jobs
+         SET state = 'pending', attempts = 0, run_at = now(), updated_at = now()
+         WHERE id = $1 AND state = 'dead'`,
+        [id],
+      );
+      return rowCount === 1;
+    } catch (error) {
+      if ((error as { code?: string }).code === UNIQUE_VIOLATION) return false;
+      throw error;
+    }
   }
 
   /** Stops every worker, waiting for running jobs, and closes the pool if Turnero created it. */
