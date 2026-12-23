@@ -50,6 +50,8 @@ export interface WorkOptions {
   pollIntervalMs?: number;
   /** How long a claimed job belongs to this worker before others may retry it. Default 300 s. */
   leaseSeconds?: number;
+  /** Renew the lease every third of `leaseSeconds` while the handler runs. Default false. */
+  heartbeat?: boolean;
   /** Retry delay for attempt n is a random value up to min(maxDelay, baseDelay · 2^(n-1)). */
   backoff?: { baseDelayMs?: number; maxDelayMs?: number };
   /** Called with errors of the worker loop itself (not job failures). Default: console.error. */
