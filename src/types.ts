@@ -19,6 +19,11 @@ export interface Job<T = unknown> {
   attempt: number;
   maxAttempts: number;
   createdAt: Date;
+  /**
+   * Keeps the job for this worker `seconds` more, counted from now (default: `leaseSeconds`).
+   * Resolves to false when the lease was already lost: another worker may be running the job.
+   */
+  extendLease(seconds?: number): Promise<boolean>;
 }
 
 export interface AddOptions {

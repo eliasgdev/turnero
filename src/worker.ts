@@ -120,6 +120,7 @@ export class Worker extends EventEmitter {
       attempt: row.attempts,
       maxAttempts: row.max_attempts,
       createdAt: row.created_at,
+      extendLease: (seconds) => this.extendLease(row, seconds),
     };
     try {
       const result = await this.handler(job);
@@ -134,6 +135,16 @@ export class Worker extends EventEmitter {
         this.onError(dbError);
       }
     }
+  }
+
+  private async extendLease(row: JobRow, seconds = this.leaseSeconds): Promise<boolean> {
+    const { rowCount } = await this.turnero.pool.query(
+      `UPDATE ${this.turnero.schema}.jobs
+       SET locked_until = now() + make_interval(secs => $3), updated_at = now()
+       WHERE id = $1 AND lock_token = $2`,
+      [row.id, row.lock_token, seconds],
+    );
+    return rowCount === 1;
   }
 
   // Both updates check lock_token: if this worker's lease expired and another worker

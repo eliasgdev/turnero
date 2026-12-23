@@ -221,3 +221,31 @@ describe('unique jobs', () => {
     expect(await turnero.add('invoice', {}, { key: 'a', delayMs: 60_000 })).not.toBe(first);
   });
 });
+
+describe('lease', () => {
+  it('can be extended from the handler', async () => {
+    let extended: boolean | undefined;
+    let secondsLeft = 0;
+    await turnero.add('video', {});
+    const worker = turnero.work('video', async (job) => {
+      extended = await job.extendLease(600);
+      const { rows } = await pool.query(
+        `SELECT extract(epoch FROM locked_until - now())::float AS s FROM ${schema}.jobs WHERE id = $1`, [job.id]);
+      secondsLeft = rows[0].s;
+    }, { ...fast, leaseSeconds: 5 });
+    await new Promise((resolve) => worker.once('completed', resolve));
+    expect(extended).toBe(true);
+    expect(secondsLeft).toBeGreaterThan(590);
+  });
+
+  it('cannot be extended once another worker has the job', async () => {
+    let extended: boolean | undefined;
+    await turnero.add('video', {});
+    const worker = turnero.work('video', async (job) => {
+      await pool.query(`UPDATE ${schema}.jobs SET lock_token = gen_random_uuid() WHERE id = $1`, [job.id]);
+      extended = await job.extendLease();
+    }, fast);
+    await new Promise((resolve) => worker.once('completed', resolve));
+    expect(extended).toBe(false);
+  });
+});
