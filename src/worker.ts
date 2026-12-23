@@ -62,11 +62,16 @@ export class Worker extends EventEmitter {
     this.loop = this.run();
   }
 
+  /** Looks for jobs now instead of waiting for the next poll. */
+  wakeUp(): void {
+    this.wake.abort();
+  }
+
   /** Stops claiming new jobs and resolves when the running ones finish. */
   async stop(): Promise<void> {
     if (!this.running) return this.loop;
     this.running = false;
-    this.wake.abort();
+    this.wakeUp();
     await this.loop;
     await Promise.allSettled(this.active);
     this.emit('stopped');
@@ -210,7 +215,7 @@ export class Worker extends EventEmitter {
     this.active.add(task);
     task.finally(() => {
       this.active.delete(task);
-      this.wake.abort(); // a slot is free: claim again without waiting for the poll
+      this.wakeUp(); // a slot is free: claim again without waiting for the poll
     });
   }
 

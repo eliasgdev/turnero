@@ -315,3 +315,54 @@ describe('dead jobs', () => {
     expect(await turnero.remove(waiting)).toBe(true); // a pending job can be cancelled
   });
 });
+
+describe('notify', () => {
+  const slowPoll = { pollIntervalMs: 60_000 };
+  const listeners = async () => (await pool.query(
+    `SELECT pid FROM pg_stat_activity WHERE query = $1`, [`LISTEN "${schema}"`])).rows as { pid: number }[];
+
+  it('wakes an idle worker long before its next poll', async () => {
+    const worker = turnero.work('email', () => {}, slowPoll);
+    await waitFor(async () => (await listeners()).length === 1);
+    await sleep(100); // let the worker go idle
+    const done = new Promise((resolve) => worker.once('completed', resolve));
+    const start = Date.now();
+    await turnero.add('email', {});
+    await done;
+    expect(Date.now() - start).toBeLessThan(2_000);
+  });
+
+  it('reconnects when the connection drops, and catches up', async () => {
+    const worker = turnero.work('email', () => {}, slowPoll);
+    await waitFor(async () => (await listeners()).length === 1);
+    await sleep(100);
+    await pool.query('SELECT pg_terminate_backend($1)', [(await listeners())[0]!.pid]);
+    const done = new Promise((resolve) => worker.once('completed', resolve));
+    await turnero.add('email', {});
+    await done;
+  });
+
+  it('closes its connection with the last worker, and reopens it with a new one', async () => {
+    const [a, b] = [turnero.work('a', () => {}, slowPoll), turnero.work('b', () => {}, slowPoll)];
+    await waitFor(async () => (await listeners()).length === 1);
+    await a.stop();
+    expect(await listeners()).toHaveLength(1);
+    await b.stop();
+    await waitFor(async () => (await listeners()).length === 0);
+    const c = turnero.work('c', () => {}, slowPoll);
+    await waitFor(async () => (await listeners()).length === 1);
+    // Stopping while it is still connecting must not leave a connection behind either.
+    await c.stop();
+    await turnero.work('d', () => {}, slowPoll).stop();
+    await waitFor(async () => (await listeners()).length === 0);
+  });
+
+  it('can be turned off', async () => {
+    const quiet = new Turnero({ pool, schema, notify: false });
+    await quiet.add('email', {});
+    const worker = quiet.work('email', () => {}, fast);
+    await new Promise((resolve) => worker.once('completed', resolve));
+    expect(await listeners()).toHaveLength(0);
+    await quiet.close();
+  });
+});
