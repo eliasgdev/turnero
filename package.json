@@ -11,6 +11,9 @@
       "import": "./dist/index.js"
     }
   },
+  "bin": {
+    "turnero": "dist/cli.js"
+  },
   "files": [
     "dist"
   ],
