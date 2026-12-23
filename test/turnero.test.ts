@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type pg from 'pg';
 import { Turnero } from '../src/index.js';
 import { createTurnero, waitFor } from './helpers.js';
@@ -247,5 +248,18 @@ describe('lease', () => {
     }, fast);
     await new Promise((resolve) => worker.once('completed', resolve));
     expect(extended).toBe(false);
+  });
+
+  it('is renewed by the heartbeat while the handler runs', async () => {
+    const left = async () => (await pool.query(
+      `SELECT extract(epoch FROM locked_until - now())::float AS s FROM ${schema}.jobs`)).rows[0].s as number;
+    let afterLease = 0;
+    await turnero.add('video', {});
+    const worker = turnero.work('video', async () => {
+      await sleep(900); // longer than the lease
+      afterLease = await left();
+    }, { ...fast, leaseSeconds: 0.6, heartbeat: true });
+    await new Promise((resolve) => worker.once('completed', resolve));
+    expect(afterLease).toBeGreaterThan(0);
   });
 });

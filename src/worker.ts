@@ -29,6 +29,7 @@ export class Worker extends EventEmitter {
   private readonly concurrency: number;
   private readonly pollIntervalMs: number;
   private readonly leaseSeconds: number;
+  private readonly heartbeat: boolean;
   private readonly baseDelayMs: number;
   private readonly maxDelayMs: number;
   private readonly onError: (error: unknown) => void;
@@ -49,6 +50,7 @@ export class Worker extends EventEmitter {
     this.concurrency = Math.max(1, options.concurrency ?? 1);
     this.pollIntervalMs = options.pollIntervalMs ?? 1000;
     this.leaseSeconds = options.leaseSeconds ?? 300;
+    this.heartbeat = options.heartbeat ?? false;
     this.baseDelayMs = options.backoff?.baseDelayMs ?? 1000;
     this.maxDelayMs = options.backoff?.maxDelayMs ?? 10 * 60_000;
     this.onError = options.onError ?? ((error) => console.error('[turnero]', error));
@@ -122,6 +124,7 @@ export class Worker extends EventEmitter {
       createdAt: row.created_at,
       extendLease: (seconds) => this.extendLease(row, seconds),
     };
+    const stopHeartbeat = this.heartbeat ? this.startHeartbeat(row) : undefined;
     try {
       const result = await this.handler(job);
       await this.complete(row);
@@ -134,7 +137,20 @@ export class Worker extends EventEmitter {
         // The lease will expire and the reaper will retry the job.
         this.onError(dbError);
       }
+    } finally {
+      stopHeartbeat?.();
     }
+  }
+
+  /** Renews the lease until the returned function is called or the lease is lost. */
+  private startHeartbeat(row: JobRow): () => void {
+    const timer = setInterval(() => {
+      this.extendLease(row).then((kept) => {
+        if (!kept) clearInterval(timer);
+      }, this.onError);
+    }, (this.leaseSeconds * 1000) / 3);
+    timer.unref();
+    return () => clearInterval(timer);
   }
 
   private async extendLease(row: JobRow, seconds = this.leaseSeconds): Promise<boolean> {
