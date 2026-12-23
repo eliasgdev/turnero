@@ -263,3 +263,24 @@ describe('lease', () => {
     expect(afterLease).toBeGreaterThan(0);
   });
 });
+
+describe('dead jobs', () => {
+  /** Adds a job that fails its only attempt. */
+  async function kill(queue: string, options = {}): Promise<string> {
+    const id = await turnero.add(queue, { queue }, { maxAttempts: 1, ...options });
+    const worker = turnero.work(queue, () => { throw new Error('boom'); }, fast);
+    await new Promise((resolve) => worker.once('failed', resolve));
+    await worker.stop();
+    return id;
+  }
+
+  it('are listed with their last error, latest first', async () => {
+    const a = await kill('a');
+    const b = await kill('b');
+    expect((await turnero.listDead()).map((j) => j.id)).toEqual([b, a]);
+    const [job] = await turnero.listDead('a');
+    expect(job).toMatchObject({ id: a, queue: 'a', data: { queue: 'a' }, attempts: 1, maxAttempts: 1 });
+    expect(job!.lastError).toContain('boom');
+    expect(await turnero.listDead(undefined, 1)).toHaveLength(1);
+  });
+});

@@ -1,7 +1,7 @@
 import pg from 'pg';
 import { migrate } from './migrations.js';
 import { Worker } from './worker.js';
-import type { AddOptions, Handler, JobState, Queryable, WorkOptions } from './types.js';
+import type { AddOptions, DeadJob, Handler, JobState, Queryable, WorkOptions } from './types.js';
 
 export interface TurneroOptions {
   /** Pool to use. Turnero never closes a pool it did not create. */
@@ -84,6 +84,20 @@ export class Turnero {
     const counts: Record<JobState, number> = { pending: 0, running: 0, dead: 0 };
     for (const row of rows) counts[row.state] = Number(row.n);
     return counts;
+  }
+
+  /** Jobs that ran out of attempts, latest first. */
+  async listDead(queue?: string, limit = 100): Promise<DeadJob[]> {
+    const { rows } = await this.pool.query<DeadJob>(
+      `SELECT id, queue, data, attempts, max_attempts AS "maxAttempts", last_error AS "lastError",
+              created_at AS "createdAt", updated_at AS "diedAt"
+       FROM ${this.schema}.jobs
+       WHERE state = 'dead' AND ($1::text IS NULL OR queue = $1)
+       ORDER BY updated_at DESC, id DESC
+       LIMIT $2`,
+      [queue ?? null, limit],
+    );
+    return rows;
   }
 
   /** Stops every worker, waiting for running jobs, and closes the pool if Turnero created it. */
