@@ -26,6 +26,17 @@ export interface Job<T = unknown> {
   extendLease(seconds?: number): Promise<boolean>;
 }
 
+export interface DeadJob {
+  id: string;
+  queue: string;
+  data: unknown;
+  attempts: number;
+  maxAttempts: number;
+  lastError: string | null;
+  createdAt: Date;
+  diedAt: Date;
+}
+
 export interface AddOptions {
   /** Run the job inside this connection or transaction instead of the queue's pool. */
   db?: Queryable;
