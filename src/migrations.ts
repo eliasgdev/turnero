@@ -36,6 +36,13 @@ const migrations: ((schema: string) => string)[] = [
     CREATE INDEX jobs_expired_idx ON ${s}.jobs (locked_until)
       WHERE state = 'running';
   `,
+  (s) => `
+    ALTER TABLE ${s}.jobs ADD COLUMN key text;
+
+    -- Dead jobs are left out: a failed job must not block a new one with the same key.
+    CREATE UNIQUE INDEX jobs_key_idx ON ${s}.jobs (queue, key)
+      WHERE key IS NOT NULL AND state IN ('pending', 'running');
+  `,
 ];
 
 /** Any constant works; it only has to be the same for every process running migrate(). */

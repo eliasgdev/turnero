@@ -45,15 +45,21 @@ export class Turnero {
    * Adds a job and returns its id. Pass `{ db: client }` with the client of an open
    * transaction to enqueue atomically with your own writes: if the transaction rolls
    * back, the job never existed.
+   *
+   * With `key`, if a pending or running job of the queue already has it, nothing is added
+   * and the id of that job is returned.
    */
   async add<T>(queue: string, data: T, options: AddOptions = {}): Promise<string> {
     const db: Queryable = options.db ?? this.pool;
     const runAt = options.runAt ?? (options.delayMs ? new Date(Date.now() + options.delayMs) : null);
     const { rows } = await db.query<{ id: string }>(
-      `INSERT INTO ${this.schema}.jobs (queue, data, priority, run_at, max_attempts)
-       VALUES ($1, $2, $3, coalesce($4, now()), $5)
+      `INSERT INTO ${this.schema}.jobs (queue, data, priority, run_at, max_attempts, key)
+       VALUES ($1, $2, $3, coalesce($4, now()), $5, $6)
+       -- A no-op update instead of DO NOTHING, which would not return the existing row.
+       ON CONFLICT (queue, key) WHERE key IS NOT NULL AND state IN ('pending', 'running')
+       DO UPDATE SET key = excluded.key
        RETURNING id`,
-      [queue, JSON.stringify(data ?? null), options.priority ?? 0, runAt, options.maxAttempts ?? 5],
+      [queue, JSON.stringify(data ?? null), options.priority ?? 0, runAt, options.maxAttempts ?? 5, options.key ?? null],
     );
     return rows[0]!.id;
   }

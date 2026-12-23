@@ -22,7 +22,7 @@ describe('migrate', () => {
   it('can run many times, even at the same moment', async () => {
     await Promise.all([turnero.migrate(), turnero.migrate(), turnero.migrate()]);
     const { rows } = await pool.query(`SELECT count(*)::int AS n FROM ${schema}.migrations`);
-    expect(rows[0].n).toBe(1);
+    expect(rows[0].n).toBe(2);
   });
 
   it('rejects schema names that could inject SQL', () => {
@@ -201,5 +201,23 @@ describe('work', () => {
     await waitFor(async () => (await turnero.counts()).running === 1);
     await worker.stop();
     expect(finished).toBe(true);
+  });
+});
+
+describe('unique jobs', () => {
+  it('returns the existing job, even with simultaneous calls', async () => {
+    const ids = await Promise.all(
+      Array.from({ length: 10 }, (_, n) => turnero.add('invoice', { n }, { key: 'invoice-123' })),
+    );
+    expect(new Set(ids).size).toBe(1);
+    expect((await turnero.counts()).pending).toBe(1);
+  });
+
+  it('is per queue, and frees the key when the job ends', async () => {
+    const first = await turnero.add('invoice', {}, { key: 'a' });
+    expect(await turnero.add('email', {}, { key: 'a' })).not.toBe(first);
+    turnero.work('invoice', () => {}, fast);
+    await waitFor(async () => (await turnero.counts('invoice')).pending === 0 && (await turnero.counts('invoice')).running === 0);
+    expect(await turnero.add('invoice', {}, { key: 'a', delayMs: 60_000 })).not.toBe(first);
   });
 });
