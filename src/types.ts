@@ -24,6 +24,8 @@ export interface Job<T = unknown> {
 export interface AddOptions {
   /** Run the job inside this connection or transaction instead of the queue's pool. */
   db?: Queryable;
+  /** Deduplication key: while a pending or running job of the queue has it, no other is added. */
+  key?: string;
   /** Higher runs first. Default 0. */
   priority?: number;
   /** Do not run before this date. */
