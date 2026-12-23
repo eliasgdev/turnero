@@ -1,5 +1,7 @@
 # turnero
 
+English · [Español](README.es.md)
+
 [![CI](https://github.com/eliasgdev/turnero/actions/workflows/ci.yml/badge.svg)](https://github.com/eliasgdev/turnero/actions/workflows/ci.yml)
 ![Postgres 14+](https://img.shields.io/badge/postgres-14%2B-336791?logo=postgresql&logoColor=white)
 ![Node 20+](https://img.shields.io/badge/node-20%2B-339933?logo=node.js&logoColor=white)
@@ -58,8 +60,11 @@ It also means one less service to run, monitor and pay for. A Postgres queue is 
 
 ## Install
 
+turnero is not on npm yet ([#10](https://github.com/eliasgdev/turnero/issues/10)). Build it from source:
+
 ```bash
-npm install turnero pg
+git clone https://github.com/eliasgdev/turnero.git
+cd turnero && npm install && npm run build
 ```
 
 Requires Node.js 20+ and PostgreSQL 14+.
@@ -113,9 +118,9 @@ await turnero.purgeDead({ olderThan: new Date(Date.now() - 30 * 24 * 3600 * 1000
 Or from the terminal, with `DATABASE_URL` set:
 
 ```bash
-npx turnero stats
-npx turnero dead resize-image
-npx turnero retry 1042 1043
+node dist/cli.js stats
+node dist/cli.js dead resize-image
+node dist/cli.js retry 1042 1043
 ```
 
 ### Behind PgBouncer
@@ -179,7 +184,7 @@ The claim commits right away, so no transaction stays open while your handler ru
 - [ ] Web dashboard ([#6](https://github.com/eliasgdev/turnero/issues/6))
 - [x] CLI (`turnero stats`, `turnero retry`) ([#7](https://github.com/eliasgdev/turnero/issues/7))
 - [x] Benchmarks ([#8](https://github.com/eliasgdev/turnero/issues/8))
-- [ ] Docs in Spanish ([#9](https://github.com/eliasgdev/turnero/issues/9))
+- [x] Docs in Spanish ([#9](https://github.com/eliasgdev/turnero/issues/9))
 - [ ] Publish to npm ([#10](https://github.com/eliasgdev/turnero/issues/10))
 
 ## Benchmark
@@ -188,7 +193,7 @@ The claim commits right away, so no transaction stays open while your handler ru
 npm run bench -- 5000 20   # jobs, concurrency
 ```
 
-It adds the jobs one by one and processes them with an empty handler. On a laptop (Ryzen 3 7320U, Postgres 17 in a container, other programs open) it gave 360 to 560 jobs/s added and 670 to 2,200 jobs/s processed. The disk matters most, because each job is its own commit.
+It adds the jobs one by one and processes them with an empty handler. On a laptop (Ryzen 3 7320U, Postgres 17 in a container, other programs open) it gave 330 to 560 jobs/s added and 650 to 2,160 jobs/s processed. The disk matters most, because each job is its own commit.
 
 ## Development
 
