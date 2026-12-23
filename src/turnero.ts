@@ -121,6 +121,27 @@ export class Turnero {
     }
   }
 
+  /** Deletes a job that is not running. Resolves to false if there was nothing to delete. */
+  async remove(id: string): Promise<boolean> {
+    const { rowCount } = await this.pool.query(
+      `DELETE FROM ${this.schema}.jobs WHERE id = $1 AND state <> 'running'`,
+      [id],
+    );
+    return rowCount === 1;
+  }
+
+  /** Deletes dead jobs, optionally only of one queue or that died before a date. Returns how many. */
+  async purgeDead(options: { queue?: string; olderThan?: Date } = {}): Promise<number> {
+    const { rowCount } = await this.pool.query(
+      `DELETE FROM ${this.schema}.jobs
+       WHERE state = 'dead'
+         AND ($1::text IS NULL OR queue = $1)
+         AND ($2::timestamptz IS NULL OR updated_at < $2)`,
+      [options.queue ?? null, options.olderThan ?? null],
+    );
+    return rowCount ?? 0;
+  }
+
   /** Stops every worker, waiting for running jobs, and closes the pool if Turnero created it. */
   async close(): Promise<void> {
     await Promise.all([...this.workers].map((w) => w.stop()));
